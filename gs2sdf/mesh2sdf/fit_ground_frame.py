@@ -17,15 +17,29 @@ from pathlib import Path
 import numpy as np
 import open3d as o3d
 
+from gs2sdf.common.frame import model_to_world
 
-def fit_plane(points, distance_threshold, iterations):
-    pcd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points))
-    _, inliers = pcd.segment_plane(distance_threshold, 3, iterations)
-    inlier_points = points[inliers]
-    centroid = inlier_points.mean(axis=0)
-    offsets = inlier_points - centroid
-    normal = np.linalg.eigh(offsets.T @ offsets)[1][:, 0]
-    return centroid, normal, np.asarray(inliers)
+
+def least_squares_plane(points):
+    centroid = points.mean(axis=0)
+    offsets = points - centroid
+    return centroid, np.linalg.eigh(offsets.T @ offsets)[1][:, 0]
+
+
+def fit_plane(points, distance_threshold, max_rounds=20):
+    """Least squares on all points, then refits on the points within a trim distance that halves
+    from 10x distance_threshold down to distance_threshold, repeated there until the inliers stop changing."""
+    centroid, normal = least_squares_plane(points)
+    inliers = None
+    trim = 10 * distance_threshold
+    for _ in range(max_rounds):
+        new = np.flatnonzero(np.abs((points - centroid) @ normal) < trim)
+        if trim == distance_threshold and inliers is not None and np.array_equal(new, inliers):
+            break
+        inliers = new
+        centroid, normal = least_squares_plane(points[inliers])
+        trim = max(trim / 2, distance_threshold)
+    return centroid, normal, inliers
 
 
 def world_axes(normal):
@@ -43,8 +57,8 @@ def main():
     parser.add_argument("noground_mesh", type=Path)
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--model-units-per-metre", type=float, default=1.0)
-    parser.add_argument("--distance-threshold", type=float, default=0.03, help="RANSAC inlier distance, model units")
-    parser.add_argument("--ransac-iterations", type=int, default=2000)
+    parser.add_argument("--distance-threshold", type=float, default=0.03,
+                        help="final trim distance of the plane fit (inliers), model units")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     s = args.model_units_per_metre
@@ -53,7 +67,7 @@ def main():
     noground = o3d.io.read_triangle_mesh(str(args.noground_mesh))
     ground_vertices = np.asarray(ground.vertices, dtype=np.float64)
 
-    centroid, normal, inliers = fit_plane(ground_vertices, args.distance_threshold, args.ransac_iterations)
+    centroid, normal, inliers = fit_plane(ground_vertices, args.distance_threshold)
     ground.compute_triangle_normals()
     if np.asarray(ground.triangle_normals).sum(axis=0) @ normal < 0:
         normal = -normal
@@ -64,10 +78,12 @@ def main():
     origin = centroid + R[:, :2] @ ((uv_min + uv_max) / 2)
     size_m = (uv_max - uv_min) / s
 
-    def to_world(points):
-        return (points - origin) @ R / s
+    t = origin / s
 
-    gs_T_world = {"rotation": R.tolist(), "translation": (origin / s).tolist(), "scale": s}
+    def to_world(points):
+        return model_to_world(points, R, t, s)
+
+    gs_T_world = {"rotation": R.tolist(), "translation": t.tolist(), "scale": s}
     (args.output_dir / "gs_frame_transform.json").write_text(json.dumps({"gs_T_world": gs_T_world}, indent=2))
 
     ground_z = to_world(ground_vertices)[:, 2]
@@ -91,9 +107,9 @@ def main():
     }
     (args.output_dir / "ground_plane.json").write_text(json.dumps(plane, indent=2))
 
-    t = np.clip(abs_residual_m / (5 * threshold_m), 0.0, 1.0)[:, None]
+    redness = np.clip(abs_residual_m / (5 * threshold_m), 0.0, 1.0)[:, None]
     ground.vertices = o3d.utility.Vector3dVector(to_world(ground_vertices))
-    ground.vertex_colors = o3d.utility.Vector3dVector((1 - t) * [0.75, 0.75, 0.75] + t * [0.9, 0.1, 0.1])
+    ground.vertex_colors = o3d.utility.Vector3dVector((1 - redness) * [0.75, 0.75, 0.75] + redness * [0.9, 0.1, 0.1])
     ground.vertex_normals = o3d.utility.Vector3dVector()
     noground.vertices = o3d.utility.Vector3dVector(to_world(np.asarray(noground.vertices)))
     noground.vertex_normals = o3d.utility.Vector3dVector()

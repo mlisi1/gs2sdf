@@ -4,7 +4,7 @@ Input: <base>_noground.ply (spirula mesh --ground-prompt, training frame)
 Output (training frame, in output_dir):
   decimated_mesh.ply
   decimated_self_intersections.ply  vertices of self-intersecting triangles red
-
+                                    (skipped with --no-self-intersection-check)
 """
 
 import argparse
@@ -29,6 +29,8 @@ def main():
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--target-triangles", type=int, required=True)
     parser.add_argument("--boundary-weight", type=float, default=1.0)
+    parser.add_argument("--no-self-intersection-check", action="store_true",
+                        help="skip the self-intersection report, most of this step's run time")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -39,14 +41,17 @@ def main():
     decimated.remove_unreferenced_vertices()
     report("decimated", decimated)
 
+    path = args.output_dir / "decimated_mesh.ply"
+    o3d.io.write_triangle_mesh(str(path), decimated)
+    print(f"Wrote {path}")
+
+    if args.no_self_intersection_check:
+        print("self-intersection check skipped")
+        return
     pairs = np.asarray(decimated.get_self_intersecting_triangles())
     n_triangles = len(np.unique(pairs)) if len(pairs) else 0
     print(f"self-intersecting: {len(pairs)} pairs, {n_triangles} triangles "
           f"({100 * n_triangles / len(decimated.triangles):.2f}%)")
-
-    path = args.output_dir / "decimated_mesh.ply"
-    o3d.io.write_triangle_mesh(str(path), decimated)
-    print(f"Wrote {path}")
 
     colors = np.full((len(decimated.vertices), 3), 0.75)
     if len(pairs):

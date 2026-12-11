@@ -7,12 +7,13 @@ Output: <output_dir>/visual_mesh.obj + visual_mesh.mtl + visual_mesh_palette.png
 """
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 import open3d as o3d
 from PIL import Image
+
+from gs2sdf.common.frame import load_gs_T_world, model_to_world
 
 LEVELS = 64
 BLOCKS = 8
@@ -24,7 +25,7 @@ def palette_texel(q):
     return q[:, 0] + LEVELS * (q[:, 2] % BLOCKS), q[:, 1] + LEVELS * (q[:, 2] // BLOCKS)
 
 
-def write_rows(f, fmt, rows, chunk=500_000):
+def write_rows(f, fmt, rows, chunk=100_000):
     for i in range(0, len(rows), chunk):
         block = rows[i:i + chunk]
         f.write("".join(fmt % tuple(r) for r in block.tolist()))
@@ -39,10 +40,7 @@ def main():
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    gs_T_world = json.loads(args.gs_frame_transform.read_text())["gs_T_world"]
-    R = np.array(gs_T_world["rotation"])
-    t = np.array(gs_T_world["translation"])
-    s = gs_T_world["scale"]
+    R, t, s = load_gs_T_world(args.gs_frame_transform)
 
     mesh = o3d.geometry.TriangleMesh()
     for path in (args.ground_mesh, args.noground_mesh):
@@ -50,17 +48,25 @@ def main():
         if not part.has_vertex_colors():
             parser.error(f"no vertex colours in {path}")
         mesh += part
-    mesh.vertices = o3d.utility.Vector3dVector((np.asarray(mesh.vertices) / s - t) @ R)
+    del part
+    mesh.vertices = o3d.utility.Vector3dVector(model_to_world(np.asarray(mesh.vertices), R, t, s))
     mesh.compute_vertex_normals()
 
-    vertices = np.asarray(mesh.vertices)
-    normals = np.asarray(mesh.vertex_normals)
-    faces = np.asarray(mesh.triangles)
-    corner_colors = np.asarray(mesh.vertex_colors)[faces]
-    face_colors = corner_colors.mean(axis=1)
+    vertices = np.asarray(mesh.vertices).copy()
+    normals = np.asarray(mesh.vertex_normals).copy()
+    faces = np.asarray(mesh.triangles).astype(np.int32)
+    vertex_colors = np.asarray(mesh.vertex_colors).copy()
+    del mesh
 
-    q = np.clip(np.rint(face_colors * (LEVELS - 1)), 0, LEVELS - 1).astype(np.int64)
+    corner_colors = vertex_colors[faces]
+    face_colors = corner_colors.mean(axis=1)
+    spread = np.abs(corner_colors - face_colors[:, None]).max(axis=(1, 2)) * 255
+    del corner_colors
+
+    q = np.clip(np.rint(face_colors * (LEVELS - 1)), 0, LEVELS - 1).astype(np.int32)
     codes, face_texel = np.unique(q[:, 0] * LEVELS * LEVELS + q[:, 1] * LEVELS + q[:, 2], return_inverse=True)
+    del q
+    face_texel = face_texel.astype(np.int32)
     used = np.column_stack([codes // (LEVELS * LEVELS), codes // LEVELS % LEVELS, codes % LEVELS])
     col, row = palette_texel(used)
 
@@ -79,7 +85,8 @@ def main():
 
     obj_path = args.output_dir / "visual_mesh.obj"
     corners = np.column_stack([faces[:, 0], face_texel, faces[:, 0], faces[:, 1], face_texel, faces[:, 1],
-                               faces[:, 2], face_texel, faces[:, 2]]) + 1
+                               faces[:, 2], face_texel, faces[:, 2]])
+    corners += 1
     with obj_path.open("w") as f:
         f.write(f"mtllib {mtl_path.name}\n")
         write_rows(f, "v %.5f %.5f %.5f\n", vertices)
@@ -90,7 +97,6 @@ def main():
 
     quantised = used[face_texel] / (LEVELS - 1)
     quant_err = np.abs(quantised - face_colors).max(axis=1) * 255
-    spread = np.abs(corner_colors - face_colors[:, None]).max(axis=(1, 2)) * 255
     z = vertices[:, 2]
     print(f"Vertices: {len(vertices)}, Triangles: {len(faces)}, palette colours used: {len(codes)}")
     print(f"World z range: {z.min():.3f} .. {z.max():.3f} m")

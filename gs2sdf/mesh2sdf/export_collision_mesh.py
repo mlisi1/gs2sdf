@@ -6,11 +6,12 @@ Output: <output_dir>/collision_mesh.obj (world frame, metres, vertex normals, no
 """
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 import open3d as o3d
+
+from gs2sdf.common.frame import load_gs_T_world, model_to_world
 
 
 def main():
@@ -21,15 +22,11 @@ def main():
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    gs_T_world = json.loads(args.gs_frame_transform.read_text())["gs_T_world"]
-    R = np.array(gs_T_world["rotation"])
-    t = np.array(gs_T_world["translation"])
-    s = gs_T_world["scale"]
+    R, t, s = load_gs_T_world(args.gs_frame_transform)
 
     mesh = o3d.io.read_triangle_mesh(str(args.decimated_mesh))
-    model_points = np.asarray(mesh.vertices)
     collider = o3d.geometry.TriangleMesh(
-        o3d.utility.Vector3dVector((model_points / s - t) @ R),
+        o3d.utility.Vector3dVector(model_to_world(np.asarray(mesh.vertices), R, t, s)),
         mesh.triangles,
     )
 

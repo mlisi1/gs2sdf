@@ -1,0 +1,20 @@
+output_dir: tmp/spirula_crosslab
+inputs:
+  ground_mesh: ~/spirula-bench/ground-split/crosslab-final/mesh_ground.ply
+  noground_mesh: ~/spirula-bench/ground-split/crosslab-final/mesh_noground.ply
+  splat: ~/5M_2dgs_high_2/_20261119-162020/_20261119-162020.ply
+
+fit_ground_frame:
+  model_units_per_metre: 1.0
+  distance_threshold: 0.03
+decimate_mesh:
+  target_triangles: 200000
+  boundary_weight: 1.0
+export_collision_mesh: {}
+export_visual_mesh: {}
+assemble_world:
+  world.sdf:
+    visual_mesh: true
+  world_overlay.sdf:
+    overlay: true
+    ground_split: true

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gs2sdf"
+version = "0.1.0"
+description = "Spirula Studio scene meshes to a physics-ready Gazebo world for gs_sensors"
+requires-python = ">=3.10"
+dependencies = ["numpy", "open3d", "pillow", "pyyaml"]
+
+[project.scripts]
+gs2sdf = "gs2sdf.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gs2sdf*"]
