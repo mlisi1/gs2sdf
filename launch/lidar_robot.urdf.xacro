@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<!--
+  gs_sensors' gs_robot plus a Gazebo gpu_lidar on top of its mast, shaped like a
+  Velodyne VLP-16 (16 channels, -15..15 deg, 0.2 deg azimuth, 10 Hz). The lidar is
+  ray-cast by Gazebo against the world's visual geometry, not rendered from the splat, so
+  it needs a world with scan visuals (assemble_world.py with a visual mesh) and the world's
+  Sensors system (every assemble_world.py world has one).
+  gz topic /${name}/lidar/points (PointCloudPacked), frame ${name}/lidar_link.
+-->
+<robot name="gs2sdf_lidar_robot" xmlns:xacro="http://www.ros.org/wiki/xacro" xmlns:gz="http://gazebosim.org/schema">
+  <xacro:include filename="$(find gs_sensors_ros)/urdf/gs_robot.urdf.xacro"/>
+
+  <link name="lidar_link">
+    <visual>
+      <geometry><cylinder radius="0.05" length="0.07"/></geometry>
+      <material name="lidar"><color rgba="0.2 0.2 0.2 1"/></material>
+    </visual>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0.2 0 1.4"/>
+  </joint>
+
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <topic>/${name}/lidar</topic>
+      <gz_frame_id>${name}/lidar_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <lidar>
+        <scan>
+          <horizontal><samples>1800</samples><min_angle>${-pi}</min_angle><max_angle>${pi}</max_angle></horizontal>
+          <vertical><samples>16</samples><min_angle>${radians(-15)}</min_angle><max_angle>${radians(15)}</max_angle></vertical>
+        </scan>
+        <range><min>0.4</min><max>100.0</max><resolution>0.003</resolution></range>
+        <xacro:if value="$(arg sensor_noise)">
+          <noise><type>gaussian</type><mean>0.0</mean><stddev>0.01</stddev></noise>
+        </xacro:if>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+</robot>
